@@ -4,4 +4,7 @@
     <assembly fullname="UnityEngine.UIModule">
         <type fullname="UnityEngine.Canvas" preserve="all"/>
     </assembly>
+    <assembly fullname="UnityEngine.CoreModule">
+        <type fullname="UnityEngine.RectTransform" preserve="all"/>
+    </assembly>
 </linker>

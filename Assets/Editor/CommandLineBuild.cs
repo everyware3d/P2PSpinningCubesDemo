@@ -1076,7 +1076,26 @@ public static class CommandLineBuild
             options = buildOptions
         };
 
+
+
+        options.options |= BuildOptions.DetailedBuildReport;
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         BuildReport report = BuildPipeline.BuildPlayer(options);
+        stopwatch.Stop();
+        Debug.Log(
+            $"BuildPlayer total: {stopwatch.Elapsed.TotalSeconds:F1} seconds");
+        Debug.Log(
+            $"BuildReport total: {report.summary.totalTime.TotalSeconds:F1} seconds");
+        foreach (var step in report.steps
+            .OrderByDescending(s => s.duration)
+            .Take(20))
+        {
+            Debug.Log(
+                $"BUILD STEP: {step.name}: " +
+                $"{step.duration.TotalSeconds:F1} seconds");
+        }
+
+
 
         if (report.summary.result != BuildResult.Succeeded ||
             report.summary.totalErrors > 0)

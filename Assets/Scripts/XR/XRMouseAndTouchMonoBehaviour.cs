@@ -132,8 +132,10 @@ public abstract class XRMouseAndTouchMonoBehaviour : MonoBehaviour
             IList<Graphic> graphics =
                 GraphicRegistry.GetGraphicsForCanvas(canvas);
 
-            foreach (Graphic graphic in graphics)
+            for (int i = 0; i < graphics.Count; i++)
             {
+                Graphic graphic = graphics[i];
+
                 if (graphic == null ||
                     !graphic.isActiveAndEnabled ||
                     !graphic.raycastTarget ||
@@ -145,7 +147,6 @@ public abstract class XRMouseAndTouchMonoBehaviour : MonoBehaviour
                 if (rect == null)
                     continue;
 
-                // Intersect controller ray with UI graphic plane.
                 Plane plane = new Plane(
                     rect.forward, rect.position);
 
@@ -157,12 +158,10 @@ public abstract class XRMouseAndTouchMonoBehaviour : MonoBehaviour
                 Vector3 localPoint =
                     rect.InverseTransformPoint(hitPoint);
 
-                // Check if hit lies inside the UI rectangle.
                 if (!rect.rect.Contains(
                     new Vector2(localPoint.x, localPoint.y)))
                     continue;
 
-                // Respect CanvasGroup interaction blocking.
                 if (IsBlockedByCanvasGroup(graphic.transform))
                     continue;
 
