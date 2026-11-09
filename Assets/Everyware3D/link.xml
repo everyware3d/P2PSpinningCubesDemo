@@ -7,4 +7,8 @@
     <assembly fullname="UnityEngine.CoreModule">
         <type fullname="UnityEngine.RectTransform" preserve="all"/>
     </assembly>
+    <assembly fullname="Unity.XR.Interaction.Toolkit" ignoreIfMissing="1">
+        <type fullname="UnityEngine.XR.Interaction.Toolkit.UI.XRUIInputModule" preserve="all"/>
+        <type fullname="UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster" preserve="all"/>
+    </assembly>
 </linker>

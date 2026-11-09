@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
-#if UNITY_VISIONOS
+#if UNITY_VISIONOS && !UNITY_EDITOR
 using UnityEngine.XR;
 using UnityEngine.XR.Hands;
 #endif
@@ -27,9 +27,9 @@ public class VisionProFingerTips : MonoBehaviour
     [SerializeField]
     private float positionSmoothing = 10.0f;
 
-#if UNITY_VISIONOS
+#if UNITY_VISIONOS && !UNITY_EDITOR
     [Header("Finger Rotation")]
-    [SerializeField]
+    [System.NonSerialized]
     private XRHandJointID directionBaseJoint =
         XRHandJointID.IndexProximal;
 #endif
@@ -53,7 +53,7 @@ public class VisionProFingerTips : MonoBehaviour
     [SerializeField]
     private float pinchReleaseDelay = 0.060f;    // 60 ms
 
-#if UNITY_VISIONOS
+#if UNITY_VISIONOS && !UNITY_EDITOR
     private XRHandSubsystem handSubsystem;
 #endif
     //
@@ -110,7 +110,7 @@ public class VisionProFingerTips : MonoBehaviour
 
     void Start()
     {
-#if UNITY_VISIONOS
+#if UNITY_VISIONOS && !UNITY_EDITOR
         var subsystems = new List<XRHandSubsystem>();
         SubsystemManager.GetSubsystems(subsystems);
 
@@ -137,7 +137,7 @@ public class VisionProFingerTips : MonoBehaviour
         LeftReleased = false;
         RightReleased = false;
 
-#if UNITY_VISIONOS
+#if UNITY_VISIONOS && !UNITY_EDITOR
         if (handSubsystem == null ||
             !handSubsystem.running)
         {
@@ -171,7 +171,7 @@ public class VisionProFingerTips : MonoBehaviour
 #endif
     }
 
-#if UNITY_VISIONOS
+#if UNITY_VISIONOS && !UNITY_EDITOR
     private void UpdateHand(
         XRHand hand,
         Transform fingerTarget,

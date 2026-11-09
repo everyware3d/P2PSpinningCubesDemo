@@ -76,11 +76,11 @@ public class VisionSharedCubeInteractionHandler : XRMouseAndTouchMonoBehaviour, 
             pressedOnObject[idx] = true;
             isDragging[idx] = true;
 
-            Debug.Log(
+            /*Debug.Log(
                 "OnPress: hit local SharedCube: " +
                 draggingGameObject[idx].name +
                 ", distance: " +
-                hit.distance);
+                hit.distance);*/
 
             dragPlane[idx] = new Plane(
                 outlineForColor.transform.forward,
@@ -162,9 +162,9 @@ public class VisionSharedCubeInteractionHandler : XRMouseAndTouchMonoBehaviour, 
 #if UNITY_VISIONOS
         int idx = (int)idxarg;
         float timeSincePressed = Time.time - timeWhenLastPressed[idx];
-        Debug.Log("OnRelease: draggingGameObject: " + draggingGameObject[idx] + ", timeSincePressed: " + timeSincePressed + ", hasMovedSincePressed: " + hasMovedSincePressed[idx] + ", pressedOnObject: " + pressedOnObject[idx]);
+        // Debug.Log("OnRelease: draggingGameObject: " + draggingGameObject[idx] + ", timeSincePressed: " + timeSincePressed + ", hasMovedSincePressed: " + hasMovedSincePressed[idx] + ", pressedOnObject: " + pressedOnObject[idx]);
         if (draggingGameObject[idx] == null && !pressedOnObject[idx] && timeSincePressed < 0.3f){ // !hasMovedSincePressed[idx]) {
-            Debug.Log("OnRelease: spawning new cube at mouseTouchPos: " + mouseTouchPos);
+            // Debug.Log("OnRelease: spawning new cube at mouseTouchPos: " + mouseTouchPos);
             if (Utils.IsOnNormalCanvas(mouseTouchPos)) {
                 /* Spawn GameObject, set values on SharedCube component and Insert into P2P Plugin for distribution */
                 GameObject newGameObject = SharedCube.spawnNewRemoteObject();
@@ -251,7 +251,7 @@ public class VisionSharedCubeInteractionHandler : XRMouseAndTouchMonoBehaviour, 
 
         if (hands.RightPressed)
         {
-            Debug.Log("RightPressed at position: " + hands.RightPinchPosition);
+            // Debug.Log("RightPressed at position: " + hands.RightPinchPosition);
             if (GetMousePosition(HandIndex.RIGHT, out Vector2 mousePos, out Ray ray))
                 OnPress(HandIndex.RIGHT, mousePos, ray);
         }
@@ -264,14 +264,14 @@ public class VisionSharedCubeInteractionHandler : XRMouseAndTouchMonoBehaviour, 
 
         if (hands.RightReleased)
         {
-            Debug.Log("RightReleased at position: " + hands.RightPinchPosition);
+            // Debug.Log("RightReleased at position: " + hands.RightPinchPosition);
             if (GetMousePosition(HandIndex.RIGHT, out Vector2 mousePos, out Ray ray))
                 OnRelease(HandIndex.RIGHT, mousePos, ray);
         }
 
         if (hands.LeftPressed)
         {
-            Debug.Log("LeftPressed at position: " + hands.LeftPinchPosition);
+            // Debug.Log("LeftPressed at position: " + hands.LeftPinchPosition);
             if (GetMousePosition(HandIndex.LEFT, out Vector2 mousePos, out Ray ray))
                 OnPress(HandIndex.LEFT, mousePos, ray);
         }
@@ -284,13 +284,13 @@ public class VisionSharedCubeInteractionHandler : XRMouseAndTouchMonoBehaviour, 
 
         if (hands.LeftReleased)
         {
-            Debug.Log("LeftReleased at position: " + hands.LeftPinchPosition);
+            // Debug.Log("LeftReleased at position: " + hands.LeftPinchPosition);
             if (GetMousePosition(HandIndex.LEFT, out Vector2 mousePos, out Ray ray))
                 OnRelease(HandIndex.LEFT, mousePos, ray);
         }
         /*if (GetMousePosition(HandIndex.RIGHT, out Vector2 mousePos2, out Ray ray2))
         {
-            Debug.Log("Right hand mouse position: " + mousePos2);
+            // Debug.Log("Right hand mouse position: " + mousePos2);
         }*/
 #endif
     }
