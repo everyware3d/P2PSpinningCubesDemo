@@ -1,0 +1,4 @@
+<linker>
+    <assembly fullname="P2PPlugin.Dev.GLTFast" preserve="all"/>
+    <assembly fullname="glTFast" preserve="all"/>
+</linker>
