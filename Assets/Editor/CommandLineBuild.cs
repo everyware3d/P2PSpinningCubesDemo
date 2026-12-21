@@ -1067,6 +1067,15 @@ public static class CommandLineBuild
         // scene agree before compiling the Player for every platform.
         ConfigureExportScene(scenePath);
 
+        // Automatically fix XR Project Validation issues.
+        if (type == ExportType.Meta || type == ExportType.Vision)
+        {
+            FixAllXRProjectValidation(
+                type == ExportType.Meta
+                    ? BuildTargetGroup.Android
+                    : BuildTargetGroup.VisionOS);
+        }
+
         BuildPlayerOptions options = new BuildPlayerOptions
         {
             // Also explicitly enforce the single scene in the Player build.
@@ -1331,6 +1340,102 @@ public static class CommandLineBuild
             Debug.LogError($"Failed to switch build target to {target}");
 
         return success;
+    }
+    public static void FixAllXRProjectValidation(BuildTargetGroup group)
+    {
+        Type validatorType = FindType(
+            "Unity.XR.CoreUtils.Editor.BuildValidator");
+
+        Type ruleType = FindType(
+            "Unity.XR.CoreUtils.Editor.BuildValidationRule");
+
+        if (validatorType == null || ruleType == null)
+        {
+            Debug.LogWarning(
+                "XR Core Utilities validation system not found.");
+            return;
+        }
+
+        const BindingFlags flags =
+            BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static;
+
+        MethodInfo getIssues = validatorType.GetMethod(
+            "GetCurrentValidationIssues", flags);
+
+        MethodInfo fixIssues = validatorType.GetMethod(
+            "FixIssues", flags);
+
+        if (getIssues == null || fixIssues == null)
+            throw new Exception("XR validation API not found.");
+
+        Type hashSetType = typeof(HashSet<>).MakeGenericType(ruleType);
+        Type listType = typeof(List<>).MakeGenericType(ruleType);
+
+        object failures = Activator.CreateInstance(hashSetType);
+
+        getIssues.Invoke(null, new object[] { failures, group });
+
+        var fixes = (System.Collections.IList)
+            Activator.CreateInstance(listType);
+
+        PropertyInfo fixIt = ruleType.GetProperty("FixIt");
+        PropertyInfo automatic = ruleType.GetProperty("FixItAutomatic");
+        PropertyInfo message = ruleType.GetProperty("Message");
+        PropertyInfo error = ruleType.GetProperty("Error");
+
+        foreach (object rule in (System.Collections.IEnumerable)failures)
+        {
+            if (fixIt.GetValue(rule) != null &&
+                (bool)automatic.GetValue(rule))
+            {
+                fixes.Add(rule);
+                Debug.Log("[XR Validation] Fixing: " +
+                    message.GetValue(rule));
+            }
+        }
+
+        Debug.Log($"[XR Validation] {group}: {fixes.Count} automatic fixes.");
+
+        if (fixes.Count > 0)
+        {
+            fixIssues.Invoke(null, new object[]
+            {
+                fixes,
+                "XR Project Validation"
+            });
+
+            AssetDatabase.SaveAssets();
+        }
+
+        // Recheck after applying fixes.
+        object remaining = Activator.CreateInstance(hashSetType);
+        getIssues.Invoke(null, new object[] { remaining, group });
+
+        int errors = 0;
+
+        foreach (object rule in (System.Collections.IEnumerable)remaining)
+        {
+            string text = message.GetValue(rule)?.ToString();
+            bool isError = (bool)error.GetValue(rule);
+
+            if (isError)
+            {
+                errors++;
+                Debug.LogError("[XR Validation] " + text);
+            }
+            else
+            {
+                Debug.LogWarning("[XR Validation] " + text);
+            }
+        }
+
+        if (errors > 0)
+            throw new Exception(
+                $"XR validation has {errors} unresolved errors for {group}.");
+
+        Debug.Log($"[XR Validation] {group}: no blocking errors.");
     }
 
     public static void ChangeToAndroid()
