@@ -561,6 +561,399 @@ public static class CommandLineBuild
         return null;
     }
 
+    // Apply XR Project Validation automatic fixes repeatedly, because one
+    // fix can change which other rules are enabled or failing.
+    // Reflection keeps non-XR builds free of a compile-time XR Core Utils dependency.
+    public static void FixAllXRProjectValidation(BuildTargetGroup group)
+    {
+        const int maxPasses = 5;
+
+        Type validatorType = FindType("Unity.XR.CoreUtils.Editor.BuildValidator");
+        Type ruleType = FindType("Unity.XR.CoreUtils.Editor.BuildValidationRule");
+        if (validatorType == null || ruleType == null)
+            throw new Exception("XR Core Utilities validation types are unavailable.");
+
+        const BindingFlags flags = BindingFlags.Public |
+            BindingFlags.NonPublic | BindingFlags.Static;
+
+        MethodInfo getIssues = validatorType.GetMethod(
+            "GetCurrentValidationIssues", flags);
+        if (getIssues == null)
+            throw new Exception("XR GetCurrentValidationIssues API not found.");
+
+        PropertyInfo fixItProperty = ruleType.GetProperty("FixIt");
+        PropertyInfo automaticProperty = ruleType.GetProperty("FixItAutomatic");
+        PropertyInfo messageProperty = ruleType.GetProperty("Message");
+        PropertyInfo categoryProperty = ruleType.GetProperty("Category");
+        PropertyInfo errorProperty = ruleType.GetProperty("Error");
+        PropertyInfo fixMessageProperty = ruleType.GetProperty("FixItMessage");
+        PropertyInfo helpTextProperty = ruleType.GetProperty("HelpText");
+        if (fixItProperty == null || automaticProperty == null ||
+            messageProperty == null || categoryProperty == null ||
+            errorProperty == null)
+            throw new Exception("XR BuildValidationRule API has changed.");
+
+        Type failureSetType = typeof(HashSet<>).MakeGenericType(ruleType);
+
+        List<object> ReadFailures()
+        {
+            object failures = Activator.CreateInstance(failureSetType);
+            getIssues.Invoke(null, new object[] { failures, group });
+            return ((System.Collections.IEnumerable)failures).Cast<object>().ToList();
+        }
+
+        string Describe(object rule)
+        {
+            string category = categoryProperty.GetValue(rule) as string;
+            string message = messageProperty.GetValue(rule) as string;
+            return string.IsNullOrEmpty(category)
+                ? message ?? "(unnamed XR validation rule)"
+                : $"[{category}] {message}";
+        }
+
+        List<object> remaining = ReadFailures();
+
+        for (int pass = 1; pass <= maxPasses && remaining.Count > 0; pass++)
+        {
+            var automaticFixes = remaining.Where(rule =>
+                fixItProperty.GetValue(rule) is Action &&
+                (bool)automaticProperty.GetValue(rule)).ToList();
+
+            Debug.Log($"[XR Validation] {group} pass {pass}/{maxPasses}: " +
+                $"{remaining.Count} issues, {automaticFixes.Count} automatic fixes.");
+
+            if (automaticFixes.Count == 0)
+                break;
+
+            // Compare exact rule objects, not just the number of failures.
+            // A fix can clear one issue and uncover another.
+            var before = new HashSet<object>(remaining);
+
+            foreach (object rule in automaticFixes)
+            {
+                // Recheck before applying: an earlier fix may have
+                // already resolved this rule or disabled it.
+                if (!ReadFailures().Contains(rule))
+                    continue;
+
+                Debug.Log("[XR Validation] Fixing: " + Describe(rule));
+                try
+                {
+                    // Invoke the same FixIt action as Unity's Fix All.
+                    // Unlike BuildValidator.FixIssues, errors aren't swallowed.
+                    ((Action)fixItProperty.GetValue(rule))();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError("[XR Validation] Fix failed: " + Describe(rule));
+                    Debug.LogException(ex);
+                }
+            }
+
+            AssetDatabase.SaveAssets();
+            EditorSceneManager.SaveOpenScenes();
+            remaining = ReadFailures();
+
+            Debug.Log($"[XR Validation] Remaining after pass {pass}: " +
+                remaining.Count);
+
+            if (before.SetEquals(remaining))
+            {
+                Debug.LogWarning(
+                    "[XR Validation] No further progress; stopping retries.");
+                break;
+            }
+        }
+
+        int blockingErrors = 0;
+        foreach (object rule in remaining)
+        {
+            bool isError = (bool)errorProperty.GetValue(rule);
+            bool hasAutoFix = fixItProperty.GetValue(rule) is Action &&
+                (bool)automaticProperty.GetValue(rule);
+            string status = hasAutoFix
+                ? "automatic fix did not resolve it"
+                : "requires manual configuration";
+            string details = fixMessageProperty?.GetValue(rule) as string;
+            if (string.IsNullOrEmpty(details))
+                details = helpTextProperty?.GetValue(rule) as string;
+
+            string log = $"[XR Validation] Unresolved ({status}): " +
+                Describe(rule) +
+                (string.IsNullOrEmpty(details) ? "" : " | " + details);
+
+            if (isError)
+            {
+                blockingErrors++;
+                Debug.LogError(log);
+            }
+            else
+            {
+                Debug.LogWarning(log);
+            }
+        }
+
+        if (blockingErrors > 0)
+            throw new Exception($"XR validation for {group}: " +
+                $"{blockingErrors} unresolved blocking error(s) " +
+                $"among {remaining.Count} remaining issue(s).");
+
+        Debug.Log($"[XR Validation] {group}: " +
+            $"no blocking errors; {remaining.Count} warnings remaining.");
+    }
+
+    // Meta Quest: enable the Oculus Touch interaction profile explicitly.
+    // This resolves both the OVRInput compatibility error and the generic
+    // "at least one interaction profile" warning. Unlike the validation
+    // Fix All button, this does not depend on FixItAutomatic.
+    private static void ConfigureMetaOpenXRInteractionProfile()
+    {
+        Type settingsType = FindType(
+            "UnityEngine.XR.OpenXR.OpenXRSettings");
+        Type profileType = FindType(
+            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile");
+
+        if (settingsType == null || profileType == null)
+            throw new Exception(
+                "OpenXR Settings or OculusTouchControllerProfile is unavailable. " +
+                "Check that the OpenXR package has finished installing.");
+
+        MethodInfo getSettings = settingsType.GetMethod(
+            "GetSettingsForBuildTargetGroup",
+            BindingFlags.Public | BindingFlags.Static,
+            null, new[] { typeof(BuildTargetGroup) }, null);
+        MethodInfo getFeature = settingsType.GetMethod(
+            "GetFeature", new[] { typeof(Type) });
+
+        if (getSettings == null || getFeature == null)
+            throw new Exception("This OpenXR version has an unexpected Settings API.");
+
+        Func<UnityEngine.Object> fetchSettings = () =>
+            getSettings.Invoke(null, new object[] { BuildTargetGroup.Android })
+                as UnityEngine.Object;
+
+        UnityEngine.Object settings = fetchSettings();
+        if (settings == null)
+            throw new Exception("Android OpenXR settings are missing. " +
+                "Open XR Plug-in Management once or repair the settings asset.");
+
+        object feature = getFeature.Invoke(settings, new object[] { profileType });
+        if (feature == null)
+        {
+            // Older/newly installed OpenXR packages can need a feature refresh.
+            Type helpers = FindType("UnityEditor.XR.OpenXR.Features.FeatureHelpers");
+            MethodInfo refresh = helpers?.GetMethod(
+                "RefreshFeatures", BindingFlags.Public | BindingFlags.Static,
+                null, new[] { typeof(BuildTargetGroup) }, null);
+            if (refresh == null)
+                throw new Exception("Oculus Touch profile is not registered and " +
+                    "OpenXR FeatureHelpers.RefreshFeatures is unavailable.");
+
+            refresh.Invoke(null, new object[] { BuildTargetGroup.Android });
+            settings = fetchSettings();
+            if (settings == null)
+                throw new Exception("Android OpenXR settings disappeared after refresh.");
+            feature = getFeature.Invoke(settings, new object[] { profileType });
+        }
+
+        if (!(feature is UnityEngine.Object featureAsset))
+            throw new Exception("Oculus Touch profile feature is missing. " +
+                "Inspect Assets/XR/Settings/OpenXR Package Settings.asset.");
+
+        PropertyInfo enabled = feature.GetType().GetProperty(
+            "enabled", BindingFlags.Public | BindingFlags.Instance);
+        if (enabled == null || !enabled.CanWrite)
+            throw new Exception("Oculus Touch feature.enabled is unavailable.");
+
+        if (!(bool)enabled.GetValue(feature))
+        {
+            enabled.SetValue(feature, true);
+            EditorUtility.SetDirty(featureAsset);
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[XR Meta] Enabled Oculus Touch Controller Profile (Android).");
+        }
+        else
+        {
+            Debug.Log("[XR Meta] Oculus Touch Controller Profile already enabled.");
+        }
+
+        // Verify after saving, instead of assuming the setting persisted.
+        settings = fetchSettings();
+        feature = getFeature.Invoke(settings, new object[] { profileType });
+        if (feature == null || !(bool)enabled.GetValue(feature))
+            throw new Exception("Oculus Touch profile did not remain enabled.");
+    }
+
+    // The Meta SDK adds a companion OpenXR proximity interaction feature.
+    // Its project validation rule can have an individual Fix button without
+    // being selected by Unity's "Fix All". Invoke that specific rule's FixIt
+    // instead of depending on a Meta SDK type/namespace that changes by version.
+    private static void FixMetaOculusTouchProximityInteraction()
+    {
+        Type validatorType = FindType("Unity.XR.CoreUtils.Editor.BuildValidator");
+        Type ruleType = FindType("Unity.XR.CoreUtils.Editor.BuildValidationRule");
+        if (validatorType == null || ruleType == null)
+        {
+            Debug.LogWarning("[XR Meta] Cannot check proximity interaction: " +
+                "XR validation API is unavailable.");
+            return;
+        }
+
+        const BindingFlags flags = BindingFlags.Public |
+            BindingFlags.NonPublic | BindingFlags.Static;
+        MethodInfo getIssues = validatorType.GetMethod(
+            "GetCurrentValidationIssues", flags);
+        PropertyInfo messageProperty = ruleType.GetProperty("Message");
+        PropertyInfo fixItProperty = ruleType.GetProperty("FixIt");
+        if (getIssues == null || messageProperty == null || fixItProperty == null)
+            throw new Exception("XR validation rule API changed.");
+
+        Type setType = typeof(HashSet<>).MakeGenericType(ruleType);
+
+        List<object> ReadMatchingRules()
+        {
+            object failures = Activator.CreateInstance(setType);
+            getIssues.Invoke(null, new object[] {
+                failures, BuildTargetGroup.Android
+            });
+            return ((System.Collections.IEnumerable)failures)
+                .Cast<object>()
+                .Where(rule =>
+                    (messageProperty.GetValue(rule) as string ?? "")
+                        .IndexOf("Oculus Touch Controller Proximity Interaction",
+                            StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToList();
+        }
+
+        List<object> rules = ReadMatchingRules();
+        if (rules.Count == 0)
+        {
+            Debug.Log("[XR Meta] Oculus Touch proximity validation passed.");
+            return;
+        }
+
+        foreach (object rule in rules)
+        {
+            if (!(fixItProperty.GetValue(rule) is Action fix))
+            {
+                Debug.LogWarning("[XR Meta] Proximity rule has no Fix action: " +
+                    messageProperty.GetValue(rule));
+                continue;
+            }
+
+            Debug.Log("[XR Meta] Applying individual proximity Fix: " +
+                messageProperty.GetValue(rule));
+            try
+            {
+                fix();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError("[XR Meta] Proximity Fix failed: " + ex.Message);
+                Debug.LogException(ex);
+            }
+        }
+
+        AssetDatabase.SaveAssets();
+
+        // A rule may report Fix success even if the underlying feature did
+        // not persist. The standard validator will log remaining warnings.
+        if (ReadMatchingRules().Count > 0)
+            Debug.LogWarning("[XR Meta] Proximity validation remains after Fix; " +
+                "inspect Android OpenXR Features and the Editor log.");
+        else
+            Debug.Log("[XR Meta] Oculus Touch proximity validation resolved.");
+    }
+
+    // One-time maintenance method. Invoke separately from the export:
+    //   Unity -batchmode -quit -projectPath ... \
+    //       -executeMethod CommandLineBuild.RepairDuplicateMetaOpenXRSettings
+    // This calls the same repair behind the individual "Fix" button, which
+    // can be deliberately excluded from the generic Fix All action.
+    // Do not run it on every build: regenerating OpenXR settings can reset
+    // settings and can require a Unity domain reload.
+    public static void RepairDuplicateMetaOpenXRSettings()
+    {
+        Type validatorType = FindType("Unity.XR.CoreUtils.Editor.BuildValidator");
+        Type ruleType = FindType("Unity.XR.CoreUtils.Editor.BuildValidationRule");
+        if (validatorType == null || ruleType == null)
+            throw new Exception("XR Project Validation is not installed.");
+
+        MethodInfo getIssues = validatorType.GetMethod(
+            "GetCurrentValidationIssues", BindingFlags.Public |
+            BindingFlags.NonPublic | BindingFlags.Static);
+        if (getIssues == null)
+            throw new Exception("XR GetCurrentValidationIssues was not found.");
+
+        Type setType = typeof(HashSet<>).MakeGenericType(ruleType);
+        object failures = Activator.CreateInstance(setType);
+        getIssues.Invoke(null, new object[]
+        {
+            failures, BuildTargetGroup.Android
+        });
+
+        PropertyInfo message = ruleType.GetProperty("Message");
+        PropertyInfo fixIt = ruleType.GetProperty("FixIt");
+        if (message == null || fixIt == null)
+            throw new Exception("XR validation rule API has changed.");
+
+        object duplicateRule = ((System.Collections.IEnumerable)failures)
+            .Cast<object>()
+            .FirstOrDefault(rule =>
+                (message.GetValue(rule) as string ?? "")
+                .IndexOf("duplicate settings", StringComparison.OrdinalIgnoreCase) >= 0);
+
+        if (duplicateRule == null)
+        {
+            Debug.Log("[XR Meta] No duplicate OpenXR settings issue found.");
+            return;
+        }
+
+        if (!(fixIt.GetValue(duplicateRule) is Action repair))
+            throw new Exception("The duplicate OpenXR settings rule has no " +
+                "programmatic fix. Click its individual Fix button in Unity.");
+
+        // Unity has had versions where regeneration removes customized
+        // feature settings. Make an out-of-Assets backup before invoking it.
+        string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
+        string backupDirectory = Path.Combine(projectRoot, "Library",
+            "XRValidationBackups", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") +
+            "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(backupDirectory);
+
+        string[] assets = AssetDatabase.FindAssets("OpenXR Package Settings")
+            .Select(AssetDatabase.GUIDToAssetPath)
+            .Where(path => path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetFileName(path).StartsWith("OpenXR Package Settings",
+                    StringComparison.OrdinalIgnoreCase))
+            .Distinct().ToArray();
+
+        if (assets.Length == 0)
+            throw new Exception("Cannot locate the OpenXR Package Settings asset. " +
+                "Refusing to regenerate without a backup.");
+
+        foreach (string assetPath in assets)
+        {
+            string original = Path.Combine(projectRoot, assetPath);
+            if (!File.Exists(original))
+                throw new Exception("Cannot back up OpenXR asset: " + original);
+            string destination = Path.Combine(backupDirectory,
+                assetPath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(original, destination, true);
+            if (File.Exists(original + ".meta"))
+                File.Copy(original + ".meta", destination + ".meta", true);
+        }
+
+        Debug.Log("[XR Meta] OpenXR settings backup: " + backupDirectory);
+        Debug.Log("[XR Meta] Running Unity's duplicate-settings repair.");
+        repair();
+        AssetDatabase.SaveAssets();
+        Debug.Log("[XR Meta] Repair requested. Restart Unity before " +
+            "the next Meta export; that export will re-enable Oculus Touch.");
+    }
+
     private static void ConfigureAndroidXR(bool meta)
     {
         if (!meta && !HasPackage("com.unity.xr.management"))
@@ -989,6 +1382,8 @@ public static class CommandLineBuild
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = true;
 
                 ConfigureAndroidXR(true);
+                ConfigureMetaOpenXRInteractionProfile();
+                FixMetaOculusTouchProximityInteraction();
 
                 // Standard Quest Android requirements.
                 PlayerSettings.SetScriptingBackend(
@@ -1067,7 +1462,6 @@ public static class CommandLineBuild
         // scene agree before compiling the Player for every platform.
         ConfigureExportScene(scenePath);
 
-        // Automatically fix XR Project Validation issues.
         if (type == ExportType.Meta || type == ExportType.Vision)
         {
             FixAllXRProjectValidation(
@@ -1340,102 +1734,6 @@ public static class CommandLineBuild
             Debug.LogError($"Failed to switch build target to {target}");
 
         return success;
-    }
-    public static void FixAllXRProjectValidation(BuildTargetGroup group)
-    {
-        Type validatorType = FindType(
-            "Unity.XR.CoreUtils.Editor.BuildValidator");
-
-        Type ruleType = FindType(
-            "Unity.XR.CoreUtils.Editor.BuildValidationRule");
-
-        if (validatorType == null || ruleType == null)
-        {
-            Debug.LogWarning(
-                "XR Core Utilities validation system not found.");
-            return;
-        }
-
-        const BindingFlags flags =
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Static;
-
-        MethodInfo getIssues = validatorType.GetMethod(
-            "GetCurrentValidationIssues", flags);
-
-        MethodInfo fixIssues = validatorType.GetMethod(
-            "FixIssues", flags);
-
-        if (getIssues == null || fixIssues == null)
-            throw new Exception("XR validation API not found.");
-
-        Type hashSetType = typeof(HashSet<>).MakeGenericType(ruleType);
-        Type listType = typeof(List<>).MakeGenericType(ruleType);
-
-        object failures = Activator.CreateInstance(hashSetType);
-
-        getIssues.Invoke(null, new object[] { failures, group });
-
-        var fixes = (System.Collections.IList)
-            Activator.CreateInstance(listType);
-
-        PropertyInfo fixIt = ruleType.GetProperty("FixIt");
-        PropertyInfo automatic = ruleType.GetProperty("FixItAutomatic");
-        PropertyInfo message = ruleType.GetProperty("Message");
-        PropertyInfo error = ruleType.GetProperty("Error");
-
-        foreach (object rule in (System.Collections.IEnumerable)failures)
-        {
-            if (fixIt.GetValue(rule) != null &&
-                (bool)automatic.GetValue(rule))
-            {
-                fixes.Add(rule);
-                Debug.Log("[XR Validation] Fixing: " +
-                    message.GetValue(rule));
-            }
-        }
-
-        Debug.Log($"[XR Validation] {group}: {fixes.Count} automatic fixes.");
-
-        if (fixes.Count > 0)
-        {
-            fixIssues.Invoke(null, new object[]
-            {
-                fixes,
-                "XR Project Validation"
-            });
-
-            AssetDatabase.SaveAssets();
-        }
-
-        // Recheck after applying fixes.
-        object remaining = Activator.CreateInstance(hashSetType);
-        getIssues.Invoke(null, new object[] { remaining, group });
-
-        int errors = 0;
-
-        foreach (object rule in (System.Collections.IEnumerable)remaining)
-        {
-            string text = message.GetValue(rule)?.ToString();
-            bool isError = (bool)error.GetValue(rule);
-
-            if (isError)
-            {
-                errors++;
-                Debug.LogError("[XR Validation] " + text);
-            }
-            else
-            {
-                Debug.LogWarning("[XR Validation] " + text);
-            }
-        }
-
-        if (errors > 0)
-            throw new Exception(
-                $"XR validation has {errors} unresolved errors for {group}.");
-
-        Debug.Log($"[XR Validation] {group}: no blocking errors.");
     }
 
     public static void ChangeToAndroid()
