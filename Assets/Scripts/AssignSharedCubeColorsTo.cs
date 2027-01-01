@@ -66,6 +66,11 @@ public class AssignSharedCubeColorsTo : MonoBehaviour
 
     static public void reloadAssignedColors()
     {
+        if (P2PInteractionHandler.Instance.getOutlineForColor() == null)
+        {
+            Debug.Log("reloadAssignedColors(): OutlineForColor is null, returning");
+            return;
+        }
         SharedCube.assignedColors.Clear();
         int idx = 0;
         foreach (P2PComputer p2pIns in computersInCreationOrder)
